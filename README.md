@@ -37,8 +37,10 @@ same code either way.
 - **Cost**: a real model per step is the expensive part. The token budget is a
   hard stop, not an estimate, and it is set per run.
 - **Schema drift**: the agents assume a dict with `deliverables`, `hours`,
-  `unknowns`, `deadline`. A real model will eventually return something else,
-  and today that raises rather than degrading gracefully.
+  `unknowns`, `deadline`. A model will eventually return something else. It is
+  now checked at the door: a bad shape aborts the run with a named reason
+  instead of failing three agents later. It still cannot repair the shape on
+  its own, and it does not retry a malformed answer.
 - **One revision only**: the loop refuses after a single retry. That is a
   deliberate ceiling, not a claim that one retry is always enough.
 - **The critic is rule-based**: it catches invented deadlines and missing
@@ -93,6 +95,8 @@ cost line is arithmetic at an assumed price per 1k tokens (`USD_PER_1K_TOKENS`
 in `showcase.py`), not a quote for anybody's model; change the constant and the
 number changes.
 
-Seventeen tests cover the three files:
+Twenty-two tests cover the three files:
 
     python3 -m unittest discover -v
+
+CI runs the same command on every push (`.github/workflows/tests.yml`).

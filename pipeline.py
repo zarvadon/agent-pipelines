@@ -81,6 +81,39 @@ class ScriptedPolicy(Policy):
         return json.loads(json.dumps(d))
 
 
+# ---------------------------------------------------------------- schema
+REQUIRED_KEYS = ("deliverables", "hours", "unknowns")
+
+
+def validate_draft(draft: Any) -> list[str]:
+    """Check a model's output before any agent trusts it.
+
+    A real model will eventually return a string, a list, or a dict missing
+    keys. Today that used to raise a KeyError three agents later; now it stops
+    at the door with a reason a person can read.
+    """
+    problems: list[str] = []
+    if not isinstance(draft, dict):
+        return [f"expected an object, got {type(draft).__name__}"]
+    for key in REQUIRED_KEYS:
+        if key not in draft:
+            problems.append(f"missing key '{key}'")
+    if "deliverables" in draft and not isinstance(draft["deliverables"], list):
+        problems.append("'deliverables' is not a list")
+    if "hours" in draft:
+        hours = draft["hours"]
+        if not isinstance(hours, dict):
+            problems.append("'hours' is not an object")
+        elif any(not isinstance(v, (int, float)) or v < 0 for v in hours.values()):
+            problems.append("'hours' holds a non-number or a negative number")
+    if "unknowns" in draft and not isinstance(draft["unknowns"], list):
+        problems.append("'unknowns' is not a list")
+    deadline = draft.get("deadline")
+    if deadline is not None and not isinstance(deadline, str):
+        problems.append("'deadline' is not text")
+    return problems
+
+
 # ---------------------------------------------------------------- agents
 def intake_agent(brief: str, trace: Trace) -> dict[str, Any]:
     """Normalise the brief. No judgement about the work, only the text."""
@@ -136,6 +169,11 @@ def run(brief: str, policy: Policy) -> dict[str, Any]:
         cleaned = intake_agent(brief, trace)
         draft = policy.propose(cleaned["text"])
         trace.add("orchestrator", "dispatch", "policy.propose -> scope", tokens=40)
+        problems = validate_draft(draft)
+        if problems:
+            trace.add("orchestrator", "abort", f"schema: {problems[0]}")
+            return {"status": "aborted", "reason": f"policy output rejected: {problems[0]}",
+                    "trace": trace, "revisions": 0}
 
         revisions = 0
         while True:
@@ -152,6 +190,11 @@ def run(brief: str, policy: Policy) -> dict[str, Any]:
             trace.add("orchestrator", "retry", f"revision {revisions}: {verdict['objections'][0]}", tokens=40)
             try:
                 draft = policy.revise(draft, verdict["objections"])
+                problems = validate_draft(draft)
+                if problems:
+                    trace.add("orchestrator", "abort", f"schema: {problems[0]}")
+                    return {"status": "aborted", "reason": f"revision rejected: {problems[0]}",
+                            "trace": trace, "revisions": revisions}
             except RuntimeError as exc:
                 # The model had nothing better to offer. Refuse instead of shipping a
                 # quote the critic already rejected; that is the whole point of the critic.

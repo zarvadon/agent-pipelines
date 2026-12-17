@@ -69,5 +69,37 @@ class QuotingTests(unittest.TestCase):
         self.assertIn("budget", r["reason"])
 
 
+class SchemaTests(unittest.TestCase):
+    """A model returning the wrong shape must stop at the door, not three agents later."""
+
+    def test_good_draft_passes(self):
+        self.assertEqual(P.validate_draft({"deliverables": [], "hours": {}, "unknowns": []}), [])
+
+    def test_missing_key_is_named(self):
+        problems = P.validate_draft({"deliverables": [], "hours": {}})
+        self.assertTrue(any("unknowns" in p for p in problems))
+
+    def test_wrong_type_is_named(self):
+        self.assertTrue(P.validate_draft("just a string")[0].startswith("expected an object"))
+        problems = P.validate_draft({"deliverables": "scraper", "hours": {}, "unknowns": []})
+        self.assertTrue(any("not a list" in p for p in problems))
+
+    def test_negative_hours_are_rejected(self):
+        problems = P.validate_draft({"deliverables": ["x"], "hours": {"x": -3}, "unknowns": []})
+        self.assertTrue(any("negative" in p for p in problems))
+
+    def test_run_aborts_on_a_bad_draft_instead_of_crashing(self):
+        class Broken(P.Policy):
+            def propose(self, brief):
+                return {"deliverables": ["x"]}  # missing hours and unknowns
+
+            def revise(self, draft, objections):
+                return draft
+
+        r = P.run("anything", Broken())
+        self.assertEqual(r["status"], "aborted")
+        self.assertIn("policy output rejected", r["reason"])
+
+
 if __name__ == "__main__":
     unittest.main()
